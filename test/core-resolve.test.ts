@@ -49,6 +49,16 @@ describe("core resolveOracle", () => {
     expect(substring).toMatchObject({ kind: "exact", oracle: { repo: "mother-roots-oracle" } });
   });
 
+  test("substring policy does not let a shorter repo satisfy a longer explicit name", async () => {
+    await expect(resolveOracle("cipher-codex-full", {
+      nameSpace: "oracle",
+      matchPolicy: "substring",
+      repos: [
+        "/opt/Code/github.com/Soul-Brews-Studio/cipher-codex-oracle",
+      ],
+    })).resolves.toEqual({ kind: "not-found" });
+  });
+
   test("non-oracle repos are ignored", async () => {
     await expect(resolveOracle("random", { nameSpace: "oracle", matchPolicy: "substring", repos }))
       .resolves.toEqual({ kind: "not-found" });

@@ -28,6 +28,7 @@ process.env.MAW_STATE_DIR = stateRoot;
 const _rSdk = await import("../src/sdk");
 const _rConfig = await import("../src/config");
 const _rGhq = await import("../src/core/ghq");
+const _rRegistryCache = await import("../src/core/fleet/registry-oracle-cache");
 const _rWorktrees = await import("../src/core/fleet/worktrees-scan");
 const _rScanSuggest = await import("../src/commands/shared/wake-resolve-scan-suggest");
 
@@ -47,6 +48,9 @@ const realGhq = {
   ghqFind: _rGhq.ghqFind,
   ghqList: _rGhq.ghqList,
 };
+const realRegistryCache = {
+  readCache: _rRegistryCache.readCache,
+};
 const realWorktrees = { scanWorktrees: _rWorktrees.scanWorktrees };
 const realScanSuggest = { scanSuggestOracle: _rScanSuggest.scanSuggestOracle };
 
@@ -58,6 +62,7 @@ let ghqListValue: string[];
 let ghqListError: Error | null;
 let ghqFindMap: Record<string, string | null>;
 let ghqFindImpl: ((query: string) => Promise<string | null>) | null;
+let registryCache: any | null;
 let worktreeList: WorktreeInfo[];
 let scanWorktreesError: Error | null;
 let scanSuggestResult: any;
@@ -131,6 +136,14 @@ mock.module(join(import.meta.dir, "../src/core/ghq"), () => ({
   },
 }));
 
+mock.module(join(import.meta.dir, "../src/core/fleet/registry-oracle-cache"), () => ({
+  ..._rRegistryCache,
+  readCache: () => {
+    if (!mockActive) return realRegistryCache.readCache();
+    return registryCache;
+  },
+}));
+
 mock.module(join(import.meta.dir, "../src/core/fleet/worktrees-scan"), () => ({
   ..._rWorktrees,
   scanWorktrees: async () => {
@@ -185,6 +198,7 @@ beforeEach(() => {
   ghqListError = null;
   ghqFindMap = {};
   ghqFindImpl = null;
+  registryCache = null;
   worktreeList = [];
   scanWorktreesError = null;
   scanSuggestResult = null;
@@ -256,6 +270,35 @@ describe("resolveOracle runtime paths", () => {
       parentDir: "/repos/Soul-Brews-Studio",
     });
     expect(ghqFindCalls).toContain("/mawjs-oracle");
+  });
+
+  test("falls back to the registry cache local_path when ghq cannot see the repo", async () => {
+    registryCache = {
+      schema: 1,
+      local_scanned_at: new Date().toISOString(),
+      ghq_root: "/home/user/ghq",
+      oracles: [
+        {
+          org: "arnon2020",
+          repo: "cipher-codex-full-oracle",
+          name: "cipher-codex-full",
+          local_path: "/home/user/ghq/github.com/arnon2020/cipher-codex-full-oracle",
+          has_psi: true,
+          has_fleet_config: true,
+          budded_from: "cipher-codex",
+          budded_at: "2026-06-19T00:00:00.000Z",
+          federation_node: "local",
+          detected_at: new Date().toISOString(),
+        },
+      ],
+    };
+
+    await expect(resolveOracle("cipher-codex-full")).resolves.toEqual({
+      repoPath: "/home/user/ghq/github.com/arnon2020/cipher-codex-full-oracle",
+      repoName: "cipher-codex-full-oracle",
+      parentDir: "/home/user/ghq/github.com/arnon2020",
+    });
+    expect(ghqFindCalls).toEqual([]);
   });
 
   test("uses XDG state fleet configs before legacy fleet configs", async () => {

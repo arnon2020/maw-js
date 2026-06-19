@@ -107,7 +107,9 @@ function matchesRef(ref: OracleRef, query: string, matchPolicy: ResolveOracleOpt
   if (matchPolicy === "prefix") {
     return intents.some(intent => repo.startsWith(intent) || bare.startsWith(intent));
   }
-  return intents.some(intent => repo.includes(intent) || bare.includes(intent) || intent.includes(bare));
+  // Substring search is one-way only: a longer query must not match a
+  // shorter repo just because the query happens to contain that repo name.
+  return intents.some(intent => repo.includes(intent) || bare.includes(intent));
 }
 
 async function readRepos(opts: ResolveOracleOptions): Promise<string[]> {

@@ -6,6 +6,7 @@ import { resolveFleetWindowSessionTarget, resolveNumericFleetStemPrefix, resolve
 import { isInfrastructureChannelSessionName } from "../../core/matcher/channel-session";
 import { readdirSync, existsSync, statSync } from "fs";
 import { join } from "path";
+import { readCache } from "../../core/fleet/registry-oracle-cache";
 import { scanWorktrees, type WorktreeInfo } from "../../core/fleet/worktrees-scan";
 import { scanSuggestOracle } from "./wake-resolve-scan-suggest";
 import { loadFleet, type FleetWindow } from "./fleet-load";
@@ -92,6 +93,28 @@ function localOracleIntentNames(oracle: string): string[] {
     withoutNumeric,
     stripOracleSuffix(withoutNumeric),
   ].filter(Boolean));
+}
+
+function resolveFromRegistryCache(
+  oracle: string,
+): { repoPath: string; repoName: string; parentDir: string } | null {
+  const cache = readCache();
+  if (!cache) return null;
+
+  const intents = new Set(localOracleIntentNames(oracle));
+  const match = cache.oracles.find(entry => {
+    const name = entry.name.toLowerCase();
+    const repo = entry.repo.toLowerCase();
+    const bareRepo = stripOracleSuffix(repo);
+    return intents.has(name) || intents.has(repo) || intents.has(bareRepo);
+  });
+
+  if (!match?.local_path || !existsSync(match.local_path)) return null;
+  return {
+    repoPath: match.local_path,
+    repoName: match.local_path.split("/").pop()!,
+    parentDir: match.local_path.replace(/\/[^/]+$/, ""),
+  };
 }
 
 /**
@@ -212,6 +235,9 @@ export async function resolveOracle(
     if (resolvedLocal.fuzzy) console.log(`\x1b[36m→\x1b[0m fuzzy match: ${resolvedLocal.repoName}`);
     return { repoPath: resolvedLocal.repoPath, repoName: resolvedLocal.repoName, parentDir: resolvedLocal.parentDir };
   }
+
+  const registryLocal = resolveFromRegistryCache(oracle);
+  if (registryLocal) return registryLocal;
 
   // Fleet configs — oracle known in a fleet, repo may need to be cloned (#237)
   let fleetRepo: string | null = null;
