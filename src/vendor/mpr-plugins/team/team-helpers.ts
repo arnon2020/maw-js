@@ -19,6 +19,8 @@ export interface TeamMember {
   agentId?: string;
   agentType?: string;
   tmuxPaneId?: string;
+  paneFingerprint?: string;
+  paneSessionCreated?: number;
   color?: string;
   model?: string;
   backendType?: string;
@@ -63,9 +65,28 @@ function livePaneIds(): Set<string> {
 }
 
 function isLiveMember(teamName: string, memberName: string): boolean {
-  const paneId = loadTeam(teamName)?.members.find(m => m.name === memberName)?.tmuxPaneId;
-  if (!paneId || paneId === "in-process") return false;
-  return livePaneIds().has(paneId);
+  return Boolean(livePaneBindingFor(teamName, memberName));
+}
+
+function livePaneBindingFor(teamName: string, memberName: string): string | undefined {
+  const member = loadTeam(teamName)?.members.find(m =>
+    m.name === memberName || m.agentId === memberName || m.agentId === `${memberName}@${teamName}`
+  );
+  const livePaneId = member?.tmuxPaneId;
+  if (!livePaneId || livePaneId === "in-process" || livePaneId === "" || !livePaneIds().has(livePaneId)) return undefined;
+  if (member?.paneFingerprint === undefined && member?.paneSessionCreated === undefined) return livePaneId;
+
+  const probe = spawnSync(
+    "tmux",
+    ["display-message", "-p", "-t", livePaneId, "#{@maw_pane_fingerprint}|||#{session_created}"],
+    { encoding: "utf-8" },
+  );
+  if (probe.status !== 0) return undefined;
+  const [fingerprintRaw = "", sessionCreatedRaw = ""] = String(probe.stdout ?? "").trim().split("|||");
+  const sessionCreated = Number.parseInt(sessionCreatedRaw, 10);
+  if (member?.paneFingerprint !== undefined && fingerprintRaw !== member.paneFingerprint) return undefined;
+  if (member?.paneSessionCreated !== undefined && sessionCreated !== member.paneSessionCreated) return undefined;
+  return livePaneId;
 }
 
 export function currentLeadSessionId(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -145,6 +166,13 @@ export function writeShutdownRequest(teamName: string, memberName: string, reaso
   if (existsSync(inboxPath)) {
     try { messages = JSON.parse(readFileSync(inboxPath, "utf-8")); } catch { messages = []; }
   }
+  const livePaneId = livePaneBindingFor(teamName, memberName);
+  if (livePaneId) {
+    const requestId = `shutdown-${Date.now()}@${memberName}`;
+    spawnSync("tmux", ["send-keys", "-t", livePaneId, "-l", JSON.stringify({ type: "shutdown_request", reason, request_id: requestId })], { stdio: "ignore" });
+    spawnSync("tmux", ["send-keys", "-t", livePaneId, "Enter"], { stdio: "ignore" });
+    return true;
+  }
   const requestId = `shutdown-${Date.now()}@${memberName}`;
   messages.push({
     from: "maw-team-shutdown",
@@ -159,11 +187,8 @@ export function writeShutdownRequest(teamName: string, memberName: string, reaso
 }
 
 export function submitPendingInput(teamName: string, memberName: string): boolean {
-  const team = loadTeam(teamName);
-  const livePaneId = team?.members.find(m =>
-    m.name === memberName || m.agentId === memberName || m.agentId === `${memberName}@${teamName}`
-  )?.tmuxPaneId;
-  if (livePaneId && livePaneId !== "in-process" && livePaneId !== "" && livePaneIds().has(livePaneId)) {
+  const livePaneId = livePaneBindingFor(teamName, memberName);
+  if (livePaneId) {
     spawnSync("tmux", ["send-keys", "-t", livePaneId, "Enter"], { stdio: "ignore" });
     return true;
   }
@@ -176,11 +201,8 @@ export interface LivePaneProbeOptions {
 }
 
 function livePaneCapture(teamName: string, memberName: string): string | undefined {
-  const team = loadTeam(teamName);
-  const livePaneId = team?.members.find(m =>
-    m.name === memberName || m.agentId === memberName || m.agentId === `${memberName}@${teamName}`
-  )?.tmuxPaneId;
-  if (!livePaneId || livePaneId === "in-process" || livePaneId === "" || !livePaneIds().has(livePaneId)) return undefined;
+  const livePaneId = livePaneBindingFor(teamName, memberName);
+  if (!livePaneId) return undefined;
   const probe = spawnSync("tmux", ["capture-pane", "-pt", livePaneId, "-S", "-80"], { encoding: "utf-8" });
   if (probe.status !== 0) return undefined;
   return String(probe.stdout ?? "");
@@ -215,11 +237,8 @@ export function probeLivePaneSettleDelay(teamName: string, memberName: string, e
  * Same protocol as writeShutdownRequest but with type: "message".
  */
 export function writeMessage(teamName: string, memberName: string, from: string, text: string, opts: { stageOnly?: boolean } = {}): boolean {
-  const team = loadTeam(teamName);
-  const livePaneId = team?.members.find(m =>
-    m.name === memberName || m.agentId === memberName || m.agentId === `${memberName}@${teamName}`
-  )?.tmuxPaneId;
-  if (livePaneId && livePaneId !== "in-process" && livePaneId !== "" && livePaneIds().has(livePaneId)) {
+  const livePaneId = livePaneBindingFor(teamName, memberName);
+  if (livePaneId) {
     spawnSync("tmux", ["send-keys", "-t", livePaneId, "-l", text], { stdio: "ignore" });
     if (!opts.stageOnly) {
       spawnSync("tmux", ["send-keys", "-t", livePaneId, "Enter"], { stdio: "ignore" });

@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { hostExec } from "../../../sdk";
 
 // CC palette — 8 distinct colors, same order as claude-code AgentColorName
@@ -135,6 +136,8 @@ export interface SpawnResult {
   paneId: string;
   color: AgentColor;
   isFirst: boolean;
+  fingerprint: string;
+  sessionCreated: number;
 }
 
 export async function spawnTeammatePane(
@@ -158,6 +161,19 @@ export async function spawnTeammatePane(
     await new Promise(r => setTimeout(r, 200));
   });
 
+  const shellQuote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+  const fingerprintSeed = `${agentName}|||${command}|||${paneId}|||${Date.now()}`;
+  const fingerprint = createHash("sha256").update(fingerprintSeed).digest("hex").slice(0, 16);
+  let sessionCreated = 0;
+  try {
+    const raw = await hostExec(`tmux display-message -p -t '${paneId}' '#{session_created}'`);
+    sessionCreated = Number.parseInt(String(raw ?? "").trim(), 10);
+  } catch {
+    sessionCreated = 0;
+  }
+  await hostExec(`tmux set-option -p -t '${paneId}' @maw_pane_fingerprint ${shellQuote(fingerprint)}`);
+  await hostExec(`tmux set-option -p -t '${paneId}' @maw_pane_session_created ${shellQuote(String(sessionCreated))}`);
+
   const window = await getWindowTarget();
   const panes = await listPaneIds(window);
   const isFirst = panes.length <= 2;
@@ -166,7 +182,7 @@ export async function spawnTeammatePane(
   if (paneId) await stylePaneBorder(paneId, agentName, color);
   await enableBorderStatus(window);
 
-  return { paneId, color, isFirst };
+  return { paneId, color, isFirst, fingerprint, sessionCreated };
 }
 
 // ─── Helpers ─────────────────────────────────────────────

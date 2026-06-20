@@ -346,6 +346,8 @@ export async function cmdTeamSpawn(
             member.tmuxPaneId = result.paneId;
             member.color = result.color;
             member.agentId = agentId;
+            if (result.fingerprint) member.paneFingerprint = result.fingerprint;
+            if (Number.isFinite(result.sessionCreated)) member.paneSessionCreated = result.sessionCreated;
             writeFileSync(toolConfigPath, JSON.stringify(toolConfig, null, 2));
           }
         } catch { /* best effort */ }

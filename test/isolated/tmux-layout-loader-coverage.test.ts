@@ -21,6 +21,7 @@ mock.module(join(import.meta.dir, "../../src/sdk"), () => ({
     const failure = hostFailures.find((needle) => cmd.includes(needle));
     if (failure) throw new Error(`forced hostExec failure for ${failure}`);
     if (cmd.includes("split-window")) return splitPaneId;
+    if (cmd.includes("session_created")) return "1700000000\n";
     if (cmd.includes("display-message")) return windowId;
     if (cmd.includes("#{pane_id}")) return paneIds;
     if (cmd.includes("#{pane_height}")) return paneHeights;
@@ -260,10 +261,15 @@ describe("tmux layout-manager focused branch coverage", () => {
       leaderPane: "%leader",
     });
 
-    expect(result).toEqual({ paneId: "%spawned", color: "green", isFirst: false });
+    expect(result).toMatchObject({ paneId: "%spawned", color: "green", isFirst: false });
+    expect(result.fingerprint).toHaveLength(16);
+    expect(result.sessionCreated).toBe(1700000000);
     expect(lockEntries).toBe(1);
     expect(hostCommands[0]).toContain("tmux split-window -t '%leader' -h -P -F '#{pane_id}'");
     expect(hostCommands[0]).toContain("'echo teammate; printf \"\\e[?1049l\"; clear; exec zsh -li'");
+    expect(hostCommands).toContain("tmux display-message -p -t '%spawned' '#{session_created}'");
+    expect(hostCommands.some((cmd) => cmd.includes("@maw_pane_fingerprint"))).toBe(true);
+    expect(hostCommands.some((cmd) => cmd.includes("@maw_pane_session_created"))).toBe(true);
     expect(hostCommands).toContain("tmux display-message -p '#{window_id}'");
     expect(hostCommands).toContain("tmux list-panes -t '@42' -F '#{pane_id}'");
     expect(hostCommands).toContain("tmux select-layout -t '@42' main-vertical");
