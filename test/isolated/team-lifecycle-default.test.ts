@@ -48,6 +48,20 @@ mock.module(join(rootSrc, "commands/plugins/team/inbox"), () => ({
   sendShutdown: (...args: unknown[]) => sendShutdownImpl(...args),
 }));
 
+mock.module(join(rootSrc, "config/load.ts"), () => ({
+  loadConfig: () => ({
+    commands: {
+      default: "claude",
+      omx: "omx",
+    },
+    env: {},
+    host: "local",
+    port: 3456,
+    oracleUrl: "http://localhost:47779",
+    sessions: {},
+  }),
+}));
+
 const helpers = await import("../../src/commands/plugins/team/team-helpers");
 const lifecycle = await import("../../src/commands/plugins/team/team-lifecycle");
 
@@ -185,6 +199,33 @@ describe("team-lifecycle coverage", () => {
     expect(json(join(root, "ψ/memory/mailbox/teams/qa-team/manifest.json")).members).toEqual(["reviewer"]);
     expect(logs.join("\n")).toContain("--system-prompt-file");
     expect(logs.join("\n")).toContain("ψ/memory/mailbox/teams/qa-team/reviewer-spawn-prompt.md");
+  });
+
+  test("spawn injects Codex teammates via AGENTS.md and auth-safe launch flags", async () => {
+    lifecycle.cmdTeamCreate("qa-team");
+
+    const cwd = mkdtempSync(join(tmpdir(), "maw-codex-wt-"));
+    await lifecycle.cmdTeamSpawn("qa-team", "codexer", { engine: "codex", cwd, prompt: "Say PONG." });
+
+    const output = logs.join("\n");
+    expect(output).toContain("env -u ANTHROPIC_API_KEY codex");
+    expect(output).toContain("--ask-for-approval never");
+    expect(output).toContain("--sandbox danger-full-access");
+    expect(output).toContain("--model gpt-5.4-mini");
+    expect(output).not.toContain("--system-prompt-file");
+    expect(json(join(teamsDir, "qa-team/config.json")).members).toEqual([{ name: "codexer", model: "gpt-5.4-mini" }]);
+  });
+
+  test("spawn keeps omx on its resolved launch command instead of forcing codex", async () => {
+    lifecycle.cmdTeamCreate("qa-team");
+
+    const cwd = mkdtempSync(join(tmpdir(), "maw-omx-wt-"));
+    await lifecycle.cmdTeamSpawn("qa-team", "omxer", { engine: "omx", cwd, prompt: "Say hi." });
+
+    const output = logs.join("\n");
+    expect(output).toContain("engine: omx");
+    expect(output).toContain("omx");
+    expect(output).not.toContain("env -u ANTHROPIC_API_KEY codex");
   });
 
   test("spawn --exec outside tmux leaves a manual command instead of spawning", async () => {

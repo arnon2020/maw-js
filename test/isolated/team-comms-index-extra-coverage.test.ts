@@ -80,6 +80,7 @@ const vendorCalls: Record<string, unknown[][]> = {
   loadOracleRegistry: [],
   loadTeam: [],
   writeMessage: [],
+  submitPendingInput: [],
   cmdSend: [],
 };
 
@@ -96,6 +97,8 @@ let childExecSyncResult: string | Error = "";
 let vendorRegistry: OracleRegistry | undefined;
 let vendorLoadTeamResult: Team | undefined;
 let sendBehaviors: Record<string, "ok" | "throw" | "exit-caught" | "exit-uncaught"> = {};
+let vendorWriteMessageLive = true;
+let vendorSubmitPendingInputLive = true;
 
 mock.module("os", () => ({
   homedir: () => homeDir,
@@ -223,7 +226,14 @@ mock.module(at("../../src/vendor/mpr-plugins/team/team-helpers"), () => ({
     vendorCalls.loadTeam.push([teamName]);
     return vendorLoadTeamResult;
   },
-  writeMessage: (...args: unknown[]) => vendorCalls.writeMessage.push(args),
+  writeMessage: (...args: unknown[]) => {
+    vendorCalls.writeMessage.push(args);
+    return vendorWriteMessageLive;
+  },
+  submitPendingInput: (...args: unknown[]) => {
+    vendorCalls.submitPendingInput.push(args);
+    return vendorSubmitPendingInputLive;
+  },
   resolvePsi: () => psiDir,
 }));
 
@@ -288,6 +298,8 @@ function resetState() {
   vendorRegistry = undefined;
   vendorLoadTeamResult = undefined;
   sendBehaviors = {};
+  vendorWriteMessageLive = true;
+  vendorSubmitPendingInputLive = true;
 }
 
 function writeHomeTeamConfig(teamName: string) {
@@ -389,9 +401,16 @@ describe("vendor team comms extra isolated coverage", () => {
     expect(() => cmdTeamSend("room", "agent-a", "")).toThrow("usage: maw team send <team> <agent> <message>");
 
     vendorLoadTeamResult = { name: "room", members: [{ name: "agent-a" }] };
+    vendorWriteMessageLive = true;
     const live = await captureConsole(() => cmdTeamSend("room", "agent-a", "hello live"));
     expect(vendorCalls.writeMessage).toEqual([["room", "agent-a", "maw-team-send", "hello live"]]);
     expect(stripAnsi(live.logs.join("\n"))).toContain("message sent to agent-a in live team 'room'");
+
+    vendorWriteMessageLive = false;
+    vendorCalls.writeMessage = [];
+    const dead = await captureConsole(() => cmdTeamSend("room", "agent-a", "hello dead"));
+    expect(vendorCalls.writeMessage).toEqual([["room", "agent-a", "maw-team-send", "hello dead"]]);
+    expect(stripAnsi(dead.logs.join("\n"))).toContain("pane dead; live fallback");
 
     vendorLoadTeamResult = undefined;
     vendorCalls.writeMessage = [];
@@ -405,6 +424,23 @@ describe("vendor team comms extra isolated coverage", () => {
     expect(typeof payload.timestamp).toBe("string");
     expect(stripAnsi(fallback.logs.join("\n"))).toContain("message written to ψ/memory/mailbox/agent-b/");
     expect(vendorCalls.writeMessage).toHaveLength(0);
+  });
+
+  test("cmdTeamSend auto-submits codex-like live messages via the shared enter helper", async () => {
+    vendorLoadTeamResult = {
+      name: "room",
+      members: [
+        { name: "lead", agentType: "team-lead" },
+        { name: "codexer", agentId: "codexer@room", engine: "codex", tmuxPaneId: "%codex" },
+      ],
+    };
+    vendorWriteMessageLive = true;
+
+    const live = await captureConsole(() => cmdTeamSend("room", "codexer", "ping now"));
+
+    expect(vendorCalls.writeMessage).toEqual([["room", "codexer", "maw-team-send", "ping now"]]);
+    expect(vendorCalls.submitPendingInput).toEqual([["room", "codexer"]]);
+    expect(stripAnsi(live.logs.join("\n"))).toContain("message sent to codexer in live team 'room'");
   });
 
   test("cmdTeamBroadcast validates input, rejects empty teams, delivers success, and restores process.exit", async () => {

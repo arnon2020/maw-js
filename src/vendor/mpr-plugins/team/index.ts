@@ -8,7 +8,7 @@ import {
 } from "./impl";
 import { resolveTeamSendMode, teamMessageTargets } from "./team-comms";
 import { parseFlags } from "maw-js/cli/parse-args";
-import { hostExec } from "maw-js/sdk";
+import { submitPendingInput } from "./team-helpers";
 
 export const command = {
   name: "team",
@@ -337,7 +337,7 @@ export default async function handler(ctx: InvokeContext): Promise<InvokeResult>
         return { ok: false, error: "agent not found", output: logs.join("\n") };
       }
       for (const m of members) {
-        await hostExec(`tmux send-keys -t '${m.tmuxPaneId}' Enter`);
+        submitPendingInput(teamName, m.name);
         console.log(`\x1b[36m↵\x1b[0m enter sent to ${m.agentId || m.name}`);
       }
 

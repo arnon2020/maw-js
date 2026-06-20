@@ -3,6 +3,7 @@ import { createHash } from "crypto";
 import { join } from "path";
 import { tmux } from "../../../sdk";
 import { assertValidOracleName } from "../../../core/fleet/validate";
+import { buildCommand, buildCommandInDir } from "../../../config/command";
 import { TEAMS_DIR, loadTeam, resolvePsi, writeShutdownRequest, cleanupTeamDir, type TeamConfig, type TeamMember } from "./team-helpers";
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
@@ -29,6 +30,25 @@ function writeLaunchPromptFile(teamName: string, role: string, prompt: string): 
     // Best-effort mirror only: the durable vault prompt below is the source of
     // truth, and non-exec spawns must not fail just because the tool store is
     // temporarily read-only or partially migrated.
+    return null;
+  }
+}
+
+function isCodexLikeEngine(engine: string): boolean {
+  return /(^|[\s/_-])codex([\s/_-]|$)/i.test(engine);
+}
+
+function writeCodexAgentsFile(cwd: string, prompt: string): string | null {
+  try {
+    mkdirSync(cwd, { recursive: true });
+    const agentsPath = join(cwd, "AGENTS.md");
+    const existing = existsSync(agentsPath) ? readFileSync(agentsPath, "utf-8") : "";
+    const body = existing.trim()
+      ? `${existing.replace(/\s*$/, "")}\n\n## maw codex teammate prompt\n\n${prompt}\n`
+      : `${prompt}\n`;
+    writeFileSync(agentsPath, body);
+    return agentsPath;
+  } catch {
     return null;
   }
 }
@@ -203,7 +223,7 @@ export function cmdTeamCreate(name: string, opts: { description?: string } = {})
 export async function cmdTeamSpawn(
   teamName: string,
   role: string,
-  opts: { model?: string; prompt?: string; exec?: boolean; cwd?: string } = {},
+  opts: { engine?: string; model?: string; prompt?: string; exec?: boolean; cwd?: string } = {},
 ) {
   const PSI = resolvePsi();
   const teamDir = join(PSI, "memory", "mailbox", "teams", teamName);
@@ -239,7 +259,8 @@ export async function cmdTeamSpawn(
   }
 
   // Build spawn prompt
-  const model = opts.model || "sonnet";
+  const codexLike = isCodexLikeEngine(opts.engine || "");
+  const model = opts.model || (codexLike ? "gpt-5.4-mini" : "sonnet");
   const shellQuote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
   const cwdPrefix = opts.cwd ? `cd ${shellQuote(opts.cwd)} && ` : "";
   const parts: string[] = [];
@@ -254,7 +275,18 @@ export async function cmdTeamSpawn(
   const promptPath = join(teamDir, `${role}-spawn-prompt.md`);
   writeFileSync(promptPath, spawnPrompt);
   const launchPromptPath = writeLaunchPromptFile(teamName, role, spawnPrompt) ?? promptPath;
-  const claudeCmd = `${cwdPrefix}claude --model ${model} --system-prompt-file ${shellQuote(launchPromptPath)}`;
+  let codexAgentsPath: string | null = null;
+  if (codexLike && opts.cwd) {
+    codexAgentsPath = writeCodexAgentsFile(opts.cwd, spawnPrompt);
+  }
+  const codexPromptArg = codexLike ? ` ${shellQuote(spawnPrompt)}` : "";
+  const omxCmd = opts.engine === "omx"
+    ? (opts.cwd ? buildCommandInDir(role, opts.cwd, "omx") : buildCommand(role, "omx"))
+    : undefined;
+  const launchCmd = codexLike
+    ? `${cwdPrefix}env -u ANTHROPIC_API_KEY codex --ask-for-approval never --sandbox danger-full-access --model ${model}${codexPromptArg}`
+    : omxCmd
+      ?? `${cwdPrefix}claude --model ${model} --system-prompt-file ${shellQuote(launchPromptPath)}`;
 
   // Update manifest with new member
   const manifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
@@ -280,8 +312,10 @@ export async function cmdTeamSpawn(
 
   console.log(`\x1b[32m✓\x1b[0m spawn prompt written for '${role}'`);
   console.log(`  \x1b[90mpast life: ${pastLife ? "yes" : "no"}\x1b[0m`);
+  if (opts.engine) console.log(`  \x1b[90mengine: ${opts.engine}\x1b[0m`);
   console.log(`  \x1b[90mmodel: ${model}\x1b[0m`);
   console.log(`  \x1b[90mprompt: ${promptPath}\x1b[0m`);
+  if (codexAgentsPath) console.log(`  \x1b[90mAGENTS.md: ${codexAgentsPath}\x1b[0m`);
 
   // #393 Bug C — opt-in auto-spawn via splitWindowLocked. Default behavior
   // (print-only) is unchanged. With --exec, we split the current pane and
@@ -291,7 +325,7 @@ export async function cmdTeamSpawn(
     if (!process.env.TMUX) {
       console.log();
       console.log(`  \x1b[33m⚠\x1b[0m --exec requires an active tmux session ($TMUX not set).`);
-      console.log(`  \x1b[36mRun manually:\x1b[0m ${claudeCmd}`);
+      console.log(`  \x1b[36mRun manually:\x1b[0m ${launchCmd}`);
       return;
     }
     try {
@@ -299,7 +333,7 @@ export async function cmdTeamSpawn(
       const teammateCount = manifest.members.filter((m: any) => m.name !== role).length;
       const agentId = `${role}@${teamName}`;
 
-      const result = await spawnTeammatePane(role, claudeCmd, { colorIndex: teammateCount });
+      const result = await spawnTeammatePane(role, launchCmd, { colorIndex: teammateCount });
 
       // Persist pane state to tool store config (~/.claude/teams/)
       const toolConfigPath = join(TEAMS_DIR, teamName, "config.json");
@@ -325,11 +359,11 @@ export async function cmdTeamSpawn(
     } catch (e: any) {
       console.log();
       console.log(`  \x1b[33m⚠\x1b[0m --exec split failed: ${e?.message || e}`);
-      console.log(`  \x1b[36mRun manually:\x1b[0m ${claudeCmd}`);
+      console.log(`  \x1b[36mRun manually:\x1b[0m ${launchCmd}`);
     }
     return;
   }
 
   console.log();
-  console.log(`  \x1b[36mRun:\x1b[0m ${claudeCmd}`);
+  console.log(`  \x1b[36mRun:\x1b[0m ${launchCmd}`);
 }

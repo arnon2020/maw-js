@@ -1,6 +1,6 @@
 import { writeFileSync, existsSync, mkdirSync } from "fs";
 import { join } from "path";
-import { loadTeam, writeMessage, resolvePsi } from "./team-helpers";
+import { loadTeam, writeMessage, resolvePsi, submitPendingInput } from "./team-helpers";
 import { loadOracleRegistry } from "./oracle-members";
 
 export type TeamSendMode =
@@ -45,8 +45,18 @@ export function cmdTeamSend(teamName: string, agent: string, message: string) {
   // Try CC team inbox first (live team), fallback to vault mailbox
   const team = loadTeam(teamName);
   if (team) {
-    writeMessage(teamName, agent, "maw-team-send", message);
-    console.log(`\x1b[32m✓\x1b[0m message sent to ${agent} in live team '${teamName}'`);
+    const live = writeMessage(teamName, agent, "maw-team-send", message);
+    const member = team.members.find(m =>
+      m.name === agent || m.agentId === agent || m.agentId === `${agent}@${teamName}`
+    );
+    if (live && /(^|[\s/_-])codex([\s/_-]|$)/i.test(member?.engine || member?.model || "")) {
+      submitPendingInput(teamName, agent);
+    }
+    console.log(
+      live
+        ? `\x1b[32m✓\x1b[0m message sent to ${agent} in live team '${teamName}'`
+        : `\x1b[32m✓\x1b[0m message written to ψ/memory/mailbox/${agent}/ (pane dead; live fallback)`,
+    );
     return;
   }
 

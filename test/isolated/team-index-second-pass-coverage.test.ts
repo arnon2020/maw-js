@@ -22,6 +22,7 @@ const calls: Record<string, unknown[]> = {
   cmdOracleMembers: [],
   loadTeam: [],
   hostExec: [],
+  submitPendingInput: [],
 };
 
 type TeamMember = {
@@ -91,6 +92,10 @@ mock.module("../../src/vendor/mpr-plugins/team/team-helpers", () => ({
   loadTeam: (...args: unknown[]) => {
     calls.loadTeam.push(args);
     return loadTeamResult;
+  },
+  submitPendingInput: (...args: unknown[]) => {
+    calls.submitPendingInput.push(args);
+    return true;
   },
 }));
 
@@ -315,7 +320,7 @@ describe("team index second-pass isolated coverage", () => {
     const result = await teamHandler({ source: "cli", args: ["send-enter", "alice"] });
 
     expect(result.ok).toBe(true);
-    expect(calls.hostExec).toEqual(["tmux send-keys -t '%1' Enter"]);
+    expect(calls.submitPendingInput).toEqual([["active-team", "alice"]]);
     expect(result.output).toContain("enter sent to alice@active-team");
   });
 

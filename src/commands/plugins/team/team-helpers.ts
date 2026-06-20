@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync, existsSync, rmSync, mkdirSync } from "fs";
+import { spawnSync } from "child_process";
 import { join, dirname } from "path";
 import { homedir } from "os";
 
@@ -36,6 +37,18 @@ export function loadTeam(name: string): TeamConfig | null {
   catch { return null; }
 }
 
+function livePaneIds(): Set<string> {
+  const probe = spawnSync("tmux", ["list-panes", "-a", "-F", "#{pane_id}"], { encoding: "utf-8" });
+  if (probe.status !== 0) return new Set();
+  return new Set(String(probe.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean));
+}
+
+function livePaneIdFor(teamName: string, memberName: string): string | undefined {
+  return loadTeam(teamName)?.members?.find(m =>
+    m.name === memberName || m.agentId === memberName || m.agentId === `${memberName}@${teamName}`
+  )?.tmuxPaneId;
+}
+
 /**
  * Resolve ψ/ directory by walking UP from cwd looking for an oracle root
  * (marked by CLAUDE.md + ψ/). Falls back to cwd/ψ for backward compat when
@@ -60,8 +73,16 @@ export function resolvePsi(): string {
  * Write a shutdown_request message to a teammate's inbox file.
  * This is the same protocol Claude Code uses internally via SendMessage.
  */
-export function writeShutdownRequest(teamName: string, memberName: string, reason: string): void {
+export function writeShutdownRequest(teamName: string, memberName: string, reason: string): boolean {
   const inboxPath = join(TEAMS_DIR, teamName, "inboxes", `${memberName}.json`);
+  const livePaneId = livePaneIdFor(teamName, memberName);
+  if (livePaneId && livePaneId !== "in-process" && livePaneId !== "" && livePaneIds().has(livePaneId)) {
+    const requestId = `shutdown-${Date.now()}@${memberName}`;
+    spawnSync("tmux", ["send-keys", "-t", livePaneId, "-l", JSON.stringify({ type: "shutdown_request", reason, request_id: requestId })], { stdio: "ignore" });
+    spawnSync("tmux", ["send-keys", "-t", livePaneId, "Enter"], { stdio: "ignore" });
+    return true;
+  }
+  mkdirSync(join(TEAMS_DIR, teamName, "inboxes"), { recursive: true });
   let messages: any[] = [];
   if (existsSync(inboxPath)) {
     try { messages = JSON.parse(readFileSync(inboxPath, "utf-8")); } catch { messages = []; }
@@ -76,14 +97,21 @@ export function writeShutdownRequest(teamName: string, memberName: string, reaso
   });
   // lgtm[js/file-system-race] — PRIVATE-PATH: inbox under ~/.maw/teams/<team>/inboxes/, see docs/security/file-system-race-stance.md
   writeFileSync(inboxPath, JSON.stringify(messages, null, 2));
+  return false;
 }
 
 /**
  * Write a generic message to a teammate's inbox file.
  * Same protocol as writeShutdownRequest but with type: "message".
  */
-export function writeMessage(teamName: string, memberName: string, from: string, text: string): void {
+export function writeMessage(teamName: string, memberName: string, from: string, text: string): boolean {
   const inboxPath = join(TEAMS_DIR, teamName, "inboxes", `${memberName}.json`);
+  const livePaneId = livePaneIdFor(teamName, memberName);
+  if (livePaneId && livePaneId !== "in-process" && livePaneId !== "" && livePaneIds().has(livePaneId)) {
+    spawnSync("tmux", ["send-keys", "-t", livePaneId, "-l", text], { stdio: "ignore" });
+    spawnSync("tmux", ["send-keys", "-t", livePaneId, "Enter"], { stdio: "ignore" });
+    return true;
+  }
   let messages: any[] = [];
   if (existsSync(inboxPath)) {
     try { messages = JSON.parse(readFileSync(inboxPath, "utf-8")); } catch { messages = []; }
@@ -98,6 +126,7 @@ export function writeMessage(teamName: string, memberName: string, from: string,
   mkdirSync(join(TEAMS_DIR, teamName, "inboxes"), { recursive: true });
   // lgtm[js/file-system-race] — PRIVATE-PATH: inbox under ~/.maw/teams/<team>/inboxes/, see docs/security/file-system-race-stance.md
   writeFileSync(inboxPath, JSON.stringify(messages, null, 2));
+  return false;
 }
 
 export function cleanupTeamDir(name: string) {
