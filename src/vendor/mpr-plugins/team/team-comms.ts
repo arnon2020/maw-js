@@ -1,6 +1,6 @@
-import { writeFileSync, existsSync, mkdirSync } from "fs";
+import { writeFileSync, existsSync, readFileSync, mkdirSync } from "fs";
 import { join } from "path";
-import { loadTeam, writeMessage, resolvePsi, submitPendingInput, probeLivePaneSettleDelay } from "./team-helpers";
+import { loadTeam, writeMessage, TEAMS_DIR, submitPendingInput, probeLivePaneSettleDelay } from "./team-helpers";
 import { loadOracleRegistry } from "./oracle-members";
 
 export type TeamSendMode =
@@ -63,18 +63,22 @@ export function cmdTeamSend(teamName: string, agent: string, message: string) {
     return;
   }
 
-  // Fallback: write to ψ mailbox for async delivery
-  const PSI = resolvePsi();
-  const mailboxDir = join(PSI, "memory", "mailbox", agent);
-  mkdirSync(mailboxDir, { recursive: true });
-  const msgFile = join(mailboxDir, `msg-${Date.now()}.json`);
-  writeFileSync(msgFile, JSON.stringify({
+  // Fallback: write to teams/<team>/inboxes/ for engine-agnostic async delivery
+  const inboxPath = join(TEAMS_DIR, teamName, "inboxes", `${agent}.json`);
+  mkdirSync(join(TEAMS_DIR, teamName, "inboxes"), { recursive: true });
+  let messages: any[] = [];
+  if (existsSync(inboxPath)) {
+    try { messages = JSON.parse(readFileSync(inboxPath, "utf-8")); } catch { messages = []; }
+  }
+  messages.push({
     from: "maw-team-send",
-    team: teamName,
-    text: message,
+    text: JSON.stringify({ type: "message", content: message }),
+    summary: message.slice(0, 80),
     timestamp: new Date().toISOString(),
-  }, null, 2));
-  console.log(`\x1b[32m✓\x1b[0m message written to ψ/memory/mailbox/${agent}/ (team not live)`);
+    read: false,
+  });
+  writeFileSync(inboxPath, JSON.stringify(messages, null, 2));
+  console.log(`\x1b[32m✓\x1b[0m message written to teams/${teamName}/inboxes/${agent}.json (team not live)`);
 }
 
 
