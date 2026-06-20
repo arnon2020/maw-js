@@ -151,6 +151,15 @@ describe("cleanup team helper extra coverage", () => {
       content: "hello teammate".repeat(8),
     });
 
+    rmSync(join(teamsDir, "valid", "inboxes"), { recursive: true, force: true });
+    writeShutdownRequest("valid", "three", "dir should be created");
+    const created = JSON.parse(readFileSync(join(teamsDir, "valid", "inboxes", "three.json"), "utf-8"));
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({
+      from: "maw-team-shutdown",
+      summary: "Shutdown request: dir should be created",
+    });
+
     writeFileSync(join(teamsDir, "valid", "inboxes", "two.json"), "not json either");
     writeMessage("valid", "two", "leader", "fresh after corrupt inbox");
     const recovered = JSON.parse(readFileSync(join(teamsDir, "valid", "inboxes", "two.json"), "utf-8"));

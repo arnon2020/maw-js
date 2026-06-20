@@ -58,7 +58,7 @@ export function cmdTeamSend(teamName: string, agent: string, message: string) {
     console.log(
       live
         ? `\x1b[32m✓\x1b[0m message sent to ${agent} in live team '${teamName}'`
-        : `\x1b[32m✓\x1b[0m message written to ψ/memory/mailbox/${agent}/ (pane dead; live fallback)`,
+        : `\x1b[32m✓\x1b[0m message written to teams/${teamName}/inboxes/${agent}.json (pane dead; live fallback)`,
     );
     return;
   }

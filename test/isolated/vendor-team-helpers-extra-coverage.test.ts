@@ -5,10 +5,12 @@ import { tmpdir } from "os";
 
 mock.module("child_process", () => ({
   spawnSync: () => ({ status: 1, stdout: "", stderr: "" }),
+  execFileSync: () => ({ status: 1, stdout: "", stderr: "" }),
 }));
 
 mock.module("node:child_process", () => ({
   spawnSync: () => ({ status: 1, stdout: "", stderr: "" }),
+  execFileSync: () => ({ status: 1, stdout: "", stderr: "" }),
 }));
 
 const helpers = await import("../../src/vendor/mpr-plugins/team/team-helpers.ts?vendor-team-helpers-extra-coverage");

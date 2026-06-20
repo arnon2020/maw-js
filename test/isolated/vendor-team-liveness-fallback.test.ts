@@ -14,6 +14,7 @@ mock.module("child_process", () => ({
     }
     return { status: 0, stdout: "", stderr: "" };
   },
+  execFileSync: () => ({ status: 0, stdout: "", stderr: "" }),
 }));
 
 mock.module("node:child_process", () => ({
@@ -24,6 +25,7 @@ mock.module("node:child_process", () => ({
     }
     return { status: 0, stdout: "", stderr: "" };
   },
+  execFileSync: () => ({ status: 0, stdout: "", stderr: "" }),
 }));
 
 const realHelpers = await import("../../src/vendor/mpr-plugins/team/team-helpers.ts?vendor-team-liveness-real");

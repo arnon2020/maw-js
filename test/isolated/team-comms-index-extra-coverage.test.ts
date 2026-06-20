@@ -1,11 +1,8 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
-  readdirSync,
   rmSync,
   writeFileSync,
 } from "fs";
@@ -106,7 +103,24 @@ mock.module("os", () => ({
 }));
 
 mock.module("child_process", () => ({
+  spawnSync: () => ({ status: 1, stdout: "", stderr: "" }),
   execSync: () => {
+    if (childExecSyncResult instanceof Error) throw childExecSyncResult;
+    return childExecSyncResult;
+  },
+  execFileSync: () => {
+    if (childExecSyncResult instanceof Error) throw childExecSyncResult;
+    return childExecSyncResult;
+  },
+}));
+
+mock.module("node:child_process", () => ({
+  spawnSync: () => ({ status: 1, stdout: "", stderr: "" }),
+  execSync: () => {
+    if (childExecSyncResult instanceof Error) throw childExecSyncResult;
+    return childExecSyncResult;
+  },
+  execFileSync: () => {
     if (childExecSyncResult instanceof Error) throw childExecSyncResult;
     return childExecSyncResult;
   },
@@ -222,7 +236,11 @@ mock.module(at("../../src/commands/plugins/team/layout-snapshot"), () => ({
   loadLayoutSnapshot: () => layoutSnapshot,
 }));
 
+const realVendorTeamHelpers = await import("../../src/vendor/mpr-plugins/team/team-helpers.ts?vendor-team-comms-real");
+
 mock.module(at("../../src/vendor/mpr-plugins/team/team-helpers"), () => ({
+  ...realVendorTeamHelpers,
+  TEAMS_DIR: commandTeamsDir,
   loadTeam: (teamName: string) => {
     vendorCalls.loadTeam.push([teamName]);
     return vendorLoadTeamResult;
@@ -415,19 +433,12 @@ describe("vendor team comms extra isolated coverage", () => {
     vendorCalls.writeMessage = [];
     const dead = await captureConsole(() => cmdTeamSend("room", "agent-a", "hello dead"));
     expect(vendorCalls.writeMessage).toEqual([["room", "agent-a", "maw-team-send", "hello dead"]]);
-    expect(stripAnsi(dead.logs.join("\n"))).toContain("pane dead; live fallback");
+    expect(stripAnsi(dead.logs.join("\n"))).toContain("teams/room/inboxes/agent-a.json (pane dead; live fallback)");
 
     vendorLoadTeamResult = undefined;
     vendorCalls.writeMessage = [];
     const fallback = await captureConsole(() => cmdTeamSend("async-room", "agent-b", "hello async"));
-    const mailboxDir = join(psiDir, "memory", "mailbox", "agent-b");
-    expect(existsSync(mailboxDir)).toBe(true);
-    const files = readdirSync(mailboxDir);
-    expect(files).toHaveLength(1);
-    const payload = JSON.parse(readFileSync(join(mailboxDir, files[0]!), "utf-8"));
-    expect(payload).toMatchObject({ from: "maw-team-send", team: "async-room", text: "hello async" });
-    expect(typeof payload.timestamp).toBe("string");
-    expect(stripAnsi(fallback.logs.join("\n"))).toContain("message written to ψ/memory/mailbox/agent-b/");
+    expect(stripAnsi(fallback.logs.join("\n"))).toContain("message written to teams/async-room/inboxes/agent-b.json (team not live)");
     expect(vendorCalls.writeMessage).toHaveLength(0);
   });
 

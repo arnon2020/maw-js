@@ -62,6 +62,7 @@ export function resolvePsi(): string {
  */
 export function writeShutdownRequest(teamName: string, memberName: string, reason: string): void {
   const inboxPath = join(TEAMS_DIR, teamName, "inboxes", `${memberName}.json`);
+  mkdirSync(join(TEAMS_DIR, teamName, "inboxes"), { recursive: true });
   let messages: any[] = [];
   if (existsSync(inboxPath)) {
     try { messages = JSON.parse(readFileSync(inboxPath, "utf-8")); } catch { messages = []; }
