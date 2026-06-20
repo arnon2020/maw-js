@@ -280,11 +280,12 @@ export async function cmdTeamSpawn(
     codexAgentsPath = writeCodexAgentsFile(opts.cwd, spawnPrompt);
   }
   const codexPromptArg = codexLike ? ` ${shellQuote(spawnPrompt)}` : "";
+  const codexUpdateFlags = codexLike ? " -c update_on_startup=false -c check_for_update=false" : "";
   const omxCmd = opts.engine === "omx"
     ? (opts.cwd ? buildCommandInDir(role, opts.cwd, "omx") : buildCommand(role, "omx"))
     : undefined;
   const launchCmd = codexLike
-    ? `${cwdPrefix}env -u ANTHROPIC_API_KEY codex --ask-for-approval never --sandbox danger-full-access --model ${model}${codexPromptArg}`
+    ? `${cwdPrefix}env -u ANTHROPIC_API_KEY codex${codexUpdateFlags} --ask-for-approval never --sandbox danger-full-access --model ${model}${codexPromptArg}`
     : omxCmd
       ?? `${cwdPrefix}claude --model ${model} --system-prompt-file ${shellQuote(launchPromptPath)}`;
 

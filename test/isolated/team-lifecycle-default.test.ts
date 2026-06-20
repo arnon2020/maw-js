@@ -209,6 +209,8 @@ describe("team-lifecycle coverage", () => {
 
     const output = logs.join("\n");
     expect(output).toContain("env -u ANTHROPIC_API_KEY codex");
+    expect(output).toContain("-c update_on_startup=false");
+    expect(output).toContain("-c check_for_update=false");
     expect(output).toContain("--ask-for-approval never");
     expect(output).toContain("--sandbox danger-full-access");
     expect(output).toContain("--model gpt-5.4-mini");
