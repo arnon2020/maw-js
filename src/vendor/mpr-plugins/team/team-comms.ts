@@ -1,6 +1,6 @@
 import { writeFileSync, existsSync, mkdirSync } from "fs";
 import { join } from "path";
-import { loadTeam, writeMessage, resolvePsi, submitPendingInput } from "./team-helpers";
+import { loadTeam, writeMessage, resolvePsi, submitPendingInput, probeLivePaneSettleDelay } from "./team-helpers";
 import { loadOracleRegistry } from "./oracle-members";
 
 export type TeamSendMode =
@@ -45,11 +45,14 @@ export function cmdTeamSend(teamName: string, agent: string, message: string) {
   // Try CC team inbox first (live team), fallback to vault mailbox
   const team = loadTeam(teamName);
   if (team) {
-    const live = writeMessage(teamName, agent, "maw-team-send", message);
     const member = team.members.find(m =>
       m.name === agent || m.agentId === agent || m.agentId === `${agent}@${teamName}`
     );
-    if (live && /(^|[\s/_-])codex([\s/_-]|$)/i.test(member?.engine || member?.model || "")) {
+    const codexLike = /(^|[\s/_-])codex([\s/_-]|$)/i.test(member?.engine || member?.model || "");
+    const live = writeMessage(teamName, agent, "maw-team-send", message, codexLike ? { stageOnly: true } : undefined);
+    if (live && codexLike) {
+      const settleMs = probeLivePaneSettleDelay(teamName, agent, message);
+      console.log(`  \x1b[90mcodex settle probe:\x1b[0m ${settleMs}ms`);
       submitPendingInput(teamName, agent);
     }
     console.log(

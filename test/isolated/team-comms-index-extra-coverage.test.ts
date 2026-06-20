@@ -80,6 +80,7 @@ const vendorCalls: Record<string, unknown[][]> = {
   loadOracleRegistry: [],
   loadTeam: [],
   writeMessage: [],
+  probeLivePaneSettleDelay: [],
   submitPendingInput: [],
   cmdSend: [],
 };
@@ -229,6 +230,10 @@ mock.module(at("../../src/vendor/mpr-plugins/team/team-helpers"), () => ({
   writeMessage: (...args: unknown[]) => {
     vendorCalls.writeMessage.push(args);
     return vendorWriteMessageLive;
+  },
+  probeLivePaneSettleDelay: (...args: unknown[]) => {
+    vendorCalls.probeLivePaneSettleDelay.push(args);
+    return 123;
   },
   submitPendingInput: (...args: unknown[]) => {
     vendorCalls.submitPendingInput.push(args);
@@ -438,7 +443,8 @@ describe("vendor team comms extra isolated coverage", () => {
 
     const live = await captureConsole(() => cmdTeamSend("room", "codexer", "ping now"));
 
-    expect(vendorCalls.writeMessage).toEqual([["room", "codexer", "maw-team-send", "ping now"]]);
+    expect(vendorCalls.writeMessage).toEqual([["room", "codexer", "maw-team-send", "ping now", { stageOnly: true }]]);
+    expect(vendorCalls.probeLivePaneSettleDelay).toEqual([["room", "codexer", "ping now"]]);
     expect(vendorCalls.submitPendingInput).toEqual([["room", "codexer"]]);
     expect(stripAnsi(live.logs.join("\n"))).toContain("message sent to codexer in live team 'room'");
   });

@@ -170,11 +170,62 @@ export function submitPendingInput(teamName: string, memberName: string): boolea
   return false;
 }
 
+export interface LivePaneProbeOptions {
+  pollMs?: number;
+  timeoutMs?: number;
+}
+
+function livePaneCapture(teamName: string, memberName: string): string | undefined {
+  const team = loadTeam(teamName);
+  const livePaneId = team?.members.find(m =>
+    m.name === memberName || m.agentId === memberName || m.agentId === `${memberName}@${teamName}`
+  )?.tmuxPaneId;
+  if (!livePaneId || livePaneId === "in-process" || livePaneId === "" || !livePaneIds().has(livePaneId)) return undefined;
+  const probe = spawnSync("tmux", ["capture-pane", "-pt", livePaneId, "-S", "-80"], { encoding: "utf-8" });
+  if (probe.status !== 0) return undefined;
+  return String(probe.stdout ?? "");
+}
+
+export function probeLivePaneSettleDelay(teamName: string, memberName: string, expectedText: string, opts: LivePaneProbeOptions = {}): number {
+  const pollMs = Math.max(10, opts.pollMs ?? 25);
+  const timeoutMs = Math.max(pollMs, opts.timeoutMs ?? 2000);
+  const start = Date.now();
+  let seen = false;
+  let lastSnapshot = "";
+
+  while (Date.now() - start <= timeoutMs) {
+    const snapshot = livePaneCapture(teamName, memberName);
+    if (!snapshot) return Date.now() - start;
+    if (snapshot.includes(expectedText)) {
+      if (seen && snapshot === lastSnapshot) return Date.now() - start;
+      seen = true;
+      lastSnapshot = snapshot;
+    } else {
+      seen = false;
+      lastSnapshot = "";
+    }
+    spawnSync("bash", ["-lc", `sleep ${pollMs / 1000}`], { stdio: "ignore" });
+  }
+
+  return Date.now() - start;
+}
+
 /**
  * Write a generic message to a teammate's inbox file.
  * Same protocol as writeShutdownRequest but with type: "message".
  */
-export function writeMessage(teamName: string, memberName: string, from: string, text: string): boolean {
+export function writeMessage(teamName: string, memberName: string, from: string, text: string, opts: { stageOnly?: boolean } = {}): boolean {
+  const team = loadTeam(teamName);
+  const livePaneId = team?.members.find(m =>
+    m.name === memberName || m.agentId === memberName || m.agentId === `${memberName}@${teamName}`
+  )?.tmuxPaneId;
+  if (livePaneId && livePaneId !== "in-process" && livePaneId !== "" && livePaneIds().has(livePaneId)) {
+    spawnSync("tmux", ["send-keys", "-t", livePaneId, "-l", text], { stdio: "ignore" });
+    if (!opts.stageOnly) {
+      spawnSync("tmux", ["send-keys", "-t", livePaneId, "Enter"], { stdio: "ignore" });
+    }
+    return true;
+  }
   const inboxPath = join(TEAMS_DIR, teamName, "inboxes", `${memberName}.json`);
   let messages: any[] = [];
   if (existsSync(inboxPath)) {
