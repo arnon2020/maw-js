@@ -213,7 +213,7 @@ describe("engine team scanning and broadcast", () => {
     resetHome();
     tmuxRunThrow = new Error("tmux down");
     writeTeam("quiet", { name: "quiet", description: "", members: [] });
-    await expect(scanTeams()).resolves.toEqual([{ name: "quiet", description: "", members: [], tasks: [], alive: false }]);
+    await expect(scanTeams()).resolves.toEqual([{ name: "quiet", description: "", members: [], tasks: [], alive: false, lastActivity: expect.any(Number) }]);
   });
 
   test("scanTeams loads tasks and detects tmux/in-process/team-lead liveness", async () => {

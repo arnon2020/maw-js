@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, existsSync } from "fs";
+import { readdirSync, readFileSync, existsSync, statSync } from "fs";
 import { join } from "path";
 import { homedir } from "os";
 import { tmux } from "../core/transport/tmux";
@@ -22,6 +22,7 @@ interface TeamData {
   members: TeamMemberRuntime[];
   tasks: unknown[];
   alive: boolean;
+  lastActivity: number;
 }
 
 const TEAMS_DIR = join(homedir(), ".claude/teams");
@@ -64,20 +65,30 @@ export async function scanTeams(): Promise<TeamData[]> {
     const panes = await livePaneIds();
     return dirs.map(d => {
       try {
-        const config = JSON.parse(readFileSync(join(TEAMS_DIR, d, "config.json"), "utf-8"));
+        const configPath = join(TEAMS_DIR, d, "config.json");
+        const config = JSON.parse(readFileSync(configPath, "utf-8"));
+        // lastActivity: newest write across config.json and task files
+        let lastActivity = 0;
+        try { lastActivity = statSync(configPath).mtimeMs; } catch { /* stat is best-effort */ }
         const tasksDir = join(TASKS_DIR, d);
         let tasks: unknown[] = [];
         try {
           tasks = readdirSync(tasksDir)
             .filter(f => f.endsWith(".json"))
             .map(f => {
-              try { return JSON.parse(readFileSync(join(tasksDir, f), "utf-8")); }
-              catch { return null; }
+              try {
+                const p = join(tasksDir, f);
+                try {
+                  const mt = statSync(p).mtimeMs;
+                  if (mt > lastActivity) lastActivity = mt;
+                } catch { /* stat is best-effort */ }
+                return JSON.parse(readFileSync(p, "utf-8"));
+              } catch { return null; }
             })
             .filter(Boolean);
         } catch { /* expected: tasks dir may not exist */ }
         const alive = isTeamAlive(config.members || [], panes);
-        return { ...config, tasks, alive };
+        return { ...config, tasks, alive, lastActivity: Math.round(lastActivity) };
       } catch { return null; }
     }).filter(Boolean) as TeamData[];
   } catch { return []; }
