@@ -47,7 +47,8 @@ export function createFeedApi(deps: FeedApiDeps = defaultFeedApiDeps) {
     // whole buffer BEFORE the limit slice, so sparse event types (chat
     // messages) aren't flooded out of the window by tool events.
     const eventType = query.event || undefined;
-    const pool = eventType ? deps.feedBuffer.filter(e => e.event === eventType) : deps.feedBuffer;
+    const wantedEvents = eventType ? new Set(eventType.split(",")) : null;
+    const pool = wantedEvents ? deps.feedBuffer.filter(e => wantedEvents.has(e.event)) : deps.feedBuffer;
     let events = pool.slice(-limit);
     if (oracle) events = events.filter(e => e.oracle === oracle);
     const activeMap = new Map<string, FeedEvent>();
