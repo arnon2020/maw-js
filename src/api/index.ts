@@ -4,6 +4,7 @@ import { swagger } from "@elysiajs/swagger";
 import { sessionsApi } from "./sessions";
 import { feedApi } from "./feed";
 import { teamsApi } from "./teams";
+import { teamCostsApi } from "./team-costs";
 import { configApi } from "./config";
 import { fleetApi } from "./fleet";
 import { asksApi } from "./asks";
@@ -50,6 +51,7 @@ export const api = new Elysia({ prefix: "/api" })
   }))
   .use(sessionsApi)
   .use(feedApi)
+  .use(teamCostsApi)
   .use(teamsApi)
   .use(configApi)
   .use(fleetApi)
