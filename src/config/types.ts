@@ -182,6 +182,8 @@ export interface MawConfig {
   disabledPlugins?: string[];
   /** One-shot config migrations already applied. */
   migrations?: Record<string, boolean>;
+  /** Auto-trash stale teams older than N days (~/.claude/teams/.trash). Absent/0 = off. */
+  teamsAutoPurgeDays?: number;
 }
 
 /** Typed defaults for intervals, timeouts, limits (#172) */

@@ -20,10 +20,11 @@ export interface TeamsApiDeps {
 // refuse dotfiles and anything path-shaped (blocks traversal + .trash itself).
 const TEAM_NAME_RE = /^[A-Za-z0-9][\w.@-]*$/;
 
-export function createTeamsApi(deps: TeamsApiDeps = {}) {
-  const scan = deps.scanTeams ?? scanTeams;
-  const readFile = deps.readFileSync ?? readFileSync;
-  const readDir = deps.readdirSync ?? readdirSync;
+/** Move a team's dir (and its tasks dir) into ~/.claude/teams/.trash/ — recoverable delete. */
+export function trashTeam(
+  name: string,
+  deps: TeamsApiDeps = {},
+): { trashedTo: string } | { error: string; status: number } {
   const rename = deps.renameSync ?? renameSync;
   const mkdir = deps.mkdirSync ?? mkdirSync;
   const exists = deps.existsSync ?? existsSync;
@@ -31,22 +32,61 @@ export function createTeamsApi(deps: TeamsApiDeps = {}) {
   const home = deps.homedir ?? homedir;
   const nowFn = deps.now ?? Date.now;
 
-  /** Move a team's dir (and its tasks dir) into ~/.claude/teams/.trash/ — recoverable delete. */
-  function trashTeam(name: string): { trashedTo: string } | { error: string; status: number } {
-    const teamsDir = joinPath(home(), ".claude/teams");
-    const teamDir = joinPath(teamsDir, name);
-    if (!exists(teamDir)) return { error: "team not found", status: 404 };
-    const trashDir = joinPath(teamsDir, ".trash");
-    mkdir(trashDir, { recursive: true });
-    const stamp = new Date(nowFn()).toISOString().replace(/[:.]/g, "-");
-    const dest = joinPath(trashDir, `${name}-${stamp}`);
-    rename(teamDir, dest);
-    const tasksDir = joinPath(home(), ".claude/tasks", name);
-    if (exists(tasksDir)) {
-      try { rename(tasksDir, `${dest}-tasks`); } catch { /* tasks move is best-effort */ }
-    }
-    return { trashedTo: dest };
+  const teamsDir = joinPath(home(), ".claude/teams");
+  const teamDir = joinPath(teamsDir, name);
+  if (!exists(teamDir)) return { error: "team not found", status: 404 };
+  const trashDir = joinPath(teamsDir, ".trash");
+  mkdir(trashDir, { recursive: true });
+  const stamp = new Date(nowFn()).toISOString().replace(/[:.]/g, "-");
+  const dest = joinPath(trashDir, `${name}-${stamp}`);
+  rename(teamDir, dest);
+  const tasksDir = joinPath(home(), ".claude/tasks", name);
+  if (exists(tasksDir)) {
+    try { rename(tasksDir, `${dest}-tasks`); } catch { /* tasks move is best-effort */ }
   }
+  return { trashedTo: dest };
+}
+
+/**
+ * Trash all stale teams whose last activity is older than the threshold.
+ * Shared by the POST /teams/purge route and the serve-time TTL janitor.
+ */
+export async function runTeamsPurge(
+  olderThanDays: number,
+  opts: { dryRun?: boolean } = {},
+  deps: TeamsApiDeps = {},
+): Promise<
+  | { dryRun: true; candidates: string[]; total: number }
+  | { purged: string[]; failed: { name: string; error: string }[]; total: number }
+> {
+  const scan = deps.scanTeams ?? scanTeams;
+  const nowFn = deps.now ?? Date.now;
+  const cutoff = nowFn() - olderThanDays * 86_400_000;
+  const teams = await scan();
+  const candidates = teams.filter(t =>
+    t.alive === false
+    && TEAM_NAME_RE.test(t.name)
+    && ((t as any).lastActivity || (t as any).createdAt || 0) < cutoff
+  );
+  if (opts.dryRun) {
+    return { dryRun: true, candidates: candidates.map(t => t.name), total: candidates.length };
+  }
+  const purged: string[] = [];
+  const failed: { name: string; error: string }[] = [];
+  for (const t of candidates) {
+    const r = trashTeam(t.name, deps);
+    if ("trashedTo" in r) purged.push(t.name);
+    else failed.push({ name: t.name, error: r.error });
+  }
+  return { purged, failed, total: purged.length };
+}
+
+export function createTeamsApi(deps: TeamsApiDeps = {}) {
+  const scan = deps.scanTeams ?? scanTeams;
+  const readFile = deps.readFileSync ?? readFileSync;
+  const readDir = deps.readdirSync ?? readdirSync;
+  const joinPath = deps.join ?? join;
+  const home = deps.homedir ?? homedir;
 
   const teamsApi = new Elysia();
 
@@ -82,24 +122,7 @@ export function createTeamsApi(deps: TeamsApiDeps = {}) {
       return { error: "olderThanDays must be a number >= 1" };
     }
     const dryRun = query.dryRun === "1" || query.dryRun === "true";
-    const cutoff = nowFn() - days * 86_400_000;
-    const teams = await scan();
-    const candidates = teams.filter(t =>
-      t.alive === false
-      && TEAM_NAME_RE.test(t.name)
-      && ((t as any).lastActivity || (t as any).createdAt || 0) < cutoff
-    );
-    if (dryRun) {
-      return { dryRun: true, candidates: candidates.map(t => t.name), total: candidates.length };
-    }
-    const purged: string[] = [];
-    const failed: { name: string; error: string }[] = [];
-    for (const t of candidates) {
-      const r = trashTeam(t.name);
-      if ("trashedTo" in r) purged.push(t.name);
-      else failed.push({ name: t.name, error: r.error });
-    }
-    return { purged, failed, total: purged.length };
+    return await runTeamsPurge(days, { dryRun }, deps);
   });
 
   // Recoverable delete: refuses alive teams (liveness re-checked against tmux
@@ -116,7 +139,7 @@ export function createTeamsApi(deps: TeamsApiDeps = {}) {
       set.status = 409;
       return { error: "team is alive — stop its sessions before deleting" };
     }
-    const r = trashTeam(name);
+    const r = trashTeam(name, deps);
     if ("error" in r) {
       set.status = r.status;
       return { error: r.error };

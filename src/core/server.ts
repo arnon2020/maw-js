@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { serveStatic } from "hono/bun";
 import { api } from "../api";
+import { runTeamsPurge } from "../api/teams";
 import { feedBuffer, feedListeners } from "../api/feed";
 import { mountViews } from "../views/index";
 import { setupTriggerListener } from "./runtime/trigger-listener";
@@ -115,6 +116,25 @@ export async function startServer(port = +(process.env.MAW_PORT || loadConfig().
       console.log(`[startup] cleaned ${stale.length} orphaned sessions`);
     }
   } catch { /* tmux may not be running */ }
+
+  // Teams TTL janitor — opt-in via config.teamsAutoPurgeDays (#teams-purge).
+  // Trash-first (recoverable) and liveness re-checked by runTeamsPurge itself.
+  const purgeDays = loadConfig().teamsAutoPurgeDays;
+  if (purgeDays && purgeDays >= 1) {
+    const janitorTick = async () => {
+      try {
+        const r = await runTeamsPurge(purgeDays);
+        if ("purged" in r && r.purged.length > 0) {
+          console.log(`[teams-janitor] trashed ${r.purged.length} stale team(s) older than ${purgeDays}d: ${r.purged.join(", ")}`);
+        }
+      } catch (err) {
+        console.warn(`[teams-janitor] purge failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
+    setTimeout(janitorTick, 60_000);        // first pass a minute after boot
+    setInterval(janitorTick, 12 * 3_600_000); // then every 12h
+    console.log(`[teams-janitor] enabled: stale teams older than ${purgeDays}d auto-trash every 12h`);
+  }
 
   // Connect transport router (non-blocking — server starts even if transports fail)
   try {

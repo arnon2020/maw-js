@@ -43,6 +43,15 @@ export function validateBasicFields(
     }
   }
 
+  // teamsAutoPurgeDays: number >= 1 (TTL janitor; absent/0 = disabled)
+  if ("teamsAutoPurgeDays" in raw) {
+    if (typeof raw.teamsAutoPurgeDays === "number" && raw.teamsAutoPurgeDays >= 1) {
+      result.teamsAutoPurgeDays = raw.teamsAutoPurgeDays;
+    } else {
+      warn("teamsAutoPurgeDays", "must be a number >= 1");
+    }
+  }
+
   // oracleUrl: string
   if ("oracleUrl" in raw) {
     if (typeof raw.oracleUrl === "string" && raw.oracleUrl.length > 0) {
