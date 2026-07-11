@@ -43,7 +43,12 @@ export function createFeedApi(deps: FeedApiDeps = defaultFeedApiDeps) {
   api.get("/feed", ({ query }) => {
     const limit = Math.min(200, +(query.limit || String(deps.cfgLimit("feedDefault"))));
     const oracle = query.oracle || undefined;
-    let events = deps.feedBuffer.slice(-limit);
+    // Optional event-type filter (e.g. ?event=MessageSend) — applied to the
+    // whole buffer BEFORE the limit slice, so sparse event types (chat
+    // messages) aren't flooded out of the window by tool events.
+    const eventType = query.event || undefined;
+    const pool = eventType ? deps.feedBuffer.filter(e => e.event === eventType) : deps.feedBuffer;
+    let events = pool.slice(-limit);
     if (oracle) events = events.filter(e => e.oracle === oracle);
     const activeMap = new Map<string, FeedEvent>();
     const cutoff = deps.now() - 5 * 60_000;
@@ -53,6 +58,7 @@ export function createFeedApi(deps: FeedApiDeps = defaultFeedApiDeps) {
     query: t.Object({
       limit: t.Optional(t.String()),
       oracle: t.Optional(t.String()),
+      event: t.Optional(t.String()),
     }),
   });
 
