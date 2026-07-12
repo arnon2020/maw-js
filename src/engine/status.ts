@@ -9,6 +9,8 @@ interface AgentState {
   status: string;
   /** Track if agent was previously running (busy/ready) — for crash detection */
   wasRunning: boolean;
+  /** Last synthetic event emission — drives the busy heartbeat */
+  emittedAt?: number;
 }
 
 /** Track agents with recent real feed events (from Claude Code hooks).
@@ -116,9 +118,15 @@ export class StatusDetector {
 
       const changedAt = (!prev || hash !== prev.hash) ? now : prev.changedAt;
       const wasRunning = isAgent ? true : (prev?.wasRunning ?? false);
-      this.state.set(target, { hash, changedAt, status, wasRunning });
+      const entry: AgentState = { hash, changedAt, status, wasRunning, emittedAt: prev?.emittedAt };
+      this.state.set(target, entry);
 
-      if (prev && status !== prev.status) {
+      const transitioned = !!prev && status !== prev.status;
+      // Busy heartbeat: clients derive status from feed events, so an agent
+      // already busy before a client connects would look idle until its next
+      // transition. Re-emitting busy every 30s keeps late joiners correct.
+      const heartbeat = status === "busy" && now - (entry.emittedAt || 0) > 30_000;
+      if (transitioned || heartbeat) {
         // Skip synthetic events for agents with recent real feed events —
         // real Claude Code hooks are more accurate than screen-hash polling.
         // Still update internal state (for crash detection), just don't emit.
@@ -127,6 +135,7 @@ export class StatusDetector {
         const hasRealFeed = now - lastReal < REAL_FEED_TTL;
 
         if (!hasRealFeed) {
+          entry.emittedAt = now;
           const event: FeedEvent = {
             timestamp: new Date().toISOString(),
             oracle: oracleName,
@@ -137,8 +146,8 @@ export class StatusDetector {
             message: status === "busy" ? "working" : status === "ready" ? "waiting" : status === "crashed" ? "crashed" : "idle",
             ts: now,
           };
-          const msg = JSON.stringify({ type: "feed", event });
-          for (const ws of clients) ws.send(msg);
+          // feedListeners includes the engine's client-broadcast listener —
+          // sending to clients here as well would deliver every event twice.
           for (const fn of feedListeners) fn(event);
         }
       }
