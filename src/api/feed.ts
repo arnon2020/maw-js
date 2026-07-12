@@ -35,6 +35,14 @@ export function pushFeedEvent(event: FeedEvent) {
   pushFeedEventWithDeps(event);
 }
 
+/** Genuine Claude Code hook events — the only ones that prove hooks are wired
+ *  (and thus that StatusDetector's synthetic events should stand down). */
+const HOOK_FEED_EVENTS = new Set([
+  "PreToolUse", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit",
+  "SubagentStart", "SubagentStop", "Stop", "Notification",
+  "SessionStart", "SessionEnd", "TaskCompleted",
+]);
+
 export function createFeedApi(deps: FeedApiDeps = defaultFeedApiDeps) {
   const api = new Elysia();
 
@@ -77,9 +85,13 @@ export function createFeedApi(deps: FeedApiDeps = defaultFeedApiDeps) {
       ...(b.data !== undefined ? { data: b.data } : {}),
     };
     pushFeedEventWithDeps(event, deps);
-    deps.markRealFeedEvent(event.oracle);
-    const wtMatch = event.project.match(/[.-]wt-(?:\d+-)?(.+)$/);
-    if (wtMatch) deps.markRealFeedEvent(`${event.oracle}-${wtMatch[1]}`);
+    // Message-lifecycle posts (maw hey / chat) say nothing about hook wiring —
+    // marking them silenced synthetic status for chatty oracles for 60s/message.
+    if (HOOK_FEED_EVENTS.has(event.event)) {
+      deps.markRealFeedEvent(event.oracle);
+      const wtMatch = event.project.match(/[.-]wt-(?:\d+-)?(.+)$/);
+      if (wtMatch) deps.markRealFeedEvent(`${event.oracle}-${wtMatch[1]}`);
+    }
     return { ok: true };
   }, {
     body: t.Object({

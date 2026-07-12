@@ -34,8 +34,14 @@ interface SessionInfo {
 
 /** Strip Claude Code status bar lines before hashing (they change constantly even when idle) */
 function stripStatusBar(content: string): string {
-  return content.split('\n').filter(line => {
-    const plain = line.replace(/\x1b\[[0-9;]*m/g, '');
+  return content.split('\n').map(line => {
+    const noAnsi = line.replace(/\x1b\[[0-9;]*m/g, '');
+    // Normalize blinking activity glyphs (●✽✻·, braille spinners) at line
+    // start — they toggle even while a pane is BLOCKED on a dialog, which
+    // would read as busy. Real work keeps ticking timers/output, so change
+    // detection still catches it after the glyph is gone.
+    return noAnsi.replace(/^(\s*)[●○◐◑◒◓✶✻✽✢✳∗·˙⋆*⠁-⣿]+\s?/, '$1');
+  }).filter(plain => {
     if (/^[\s─━]+$/.test(plain)) return false;
     if (/📁/.test(plain)) return false;
     if (/📡/.test(plain)) return false;
@@ -72,14 +78,13 @@ export class StatusDetector {
 
     const cmds = await tmux.getPaneCommands(agents.map(a => a.target));
 
-    // Only capture agents NOT running Claude (shells, idle panes).
-    // Claude agents get status from real hooks — no capture needed.
-    const needsCapture = agents.filter(a => {
-      const cmd = (cmds[`${a.session}:${a.target.split(":")[1]}`] || cmds[a.target] || "").toLowerCase();
-      return !isAgentCommand(cmd);
-    });
+    // Capture ALL panes — agent panes need hash-based status too on
+    // deployments without Claude Code hooks (this one has none wired; the
+    // feed never carries real PreToolUse/Stop, so "real hooks handle their
+    // status" never happens). When real hooks DO exist, realFeedLastSeen
+    // below suppresses the synthetic events per-oracle.
     const captures = await Promise.allSettled(
-      needsCapture.map(async a => ({ target: a.target, content: await capture(a.target, 20) }))
+      agents.map(async a => ({ target: a.target, content: await capture(a.target, 20) }))
     );
     const contentMap = new Map<string, string>();
     for (const r of captures) {
@@ -91,14 +96,6 @@ export class StatusDetector {
       const cmd = (cmds[target] || "").toLowerCase();
       const isAgent = isAgentCommand(cmd);
       const isShell = /^(zsh|bash|sh|fish)$/.test(cmd.trim());
-
-      // Skip ALL agents running Claude — real hooks handle their status.
-      // StatusDetector only needed for: crash detection (was Claude, now shell) + idle shells.
-      if (isAgent) {
-        const prev = this.state.get(target);
-        this.state.set(target, { hash: prev?.hash || "", changedAt: prev?.changedAt || now, status: prev?.status || "ready", wasRunning: true });
-        continue;
-      }
 
       const content = contentMap.get(target) || "";
       const hash = Bun.hash(stripStatusBar(content)).toString(36);
