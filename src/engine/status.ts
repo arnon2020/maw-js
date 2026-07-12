@@ -38,11 +38,13 @@ interface SessionInfo {
 function stripStatusBar(content: string): string {
   return content.split('\n').map(line => {
     const noAnsi = line.replace(/\x1b\[[0-9;]*m/g, '');
-    // Normalize blinking activity glyphs (●✽✻·, braille spinners) at line
-    // start — they toggle even while a pane is BLOCKED on a dialog, which
-    // would read as busy. Real work keeps ticking timers/output, so change
-    // detection still catches it after the glyph is gone.
-    return noAnsi.replace(/^(\s*)[●○◐◑◒◓✶✻✽✢✳∗·˙⋆*⠁-⣿]+\s?/, '$1');
+    // Normalize away leading whitespace AND blinking activity glyphs
+    // (●✽✻·, braille spinners) — they toggle even while a pane is BLOCKED
+    // on a dialog, and the glyph blinks by swapping with SPACES, so
+    // indentation must be normalized too or the hash still flaps. Real
+    // work keeps ticking timers/output, so change detection still catches
+    // it after the glyph is gone.
+    return noAnsi.replace(/^\s*[●○◐◑◒◓✶✻✽✢✳∗·˙⋆*⠁-⣿]*\s*/, '');
   }).filter(plain => {
     if (/^[\s─━]+$/.test(plain)) return false;
     if (/📁/.test(plain)) return false;
