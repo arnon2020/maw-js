@@ -1,6 +1,7 @@
 import { sendKeys, selectWindow, hostExec, getPaneCommand, isAgentCommand } from "../transport/ssh";
 import { tmux } from "../transport/tmux";
 import { buildCommand } from "../../config";
+import { clampCaptureLines } from "../../engine/capture";
 import { extractOracleName, resolveTargetCwd, shellQuote } from "../../commands/shared/target-cwd";
 import type { MawWS, Handler, MawEngine } from "../types";
 
@@ -24,6 +25,7 @@ const subscribe: Handler = (ws, data, engine) => {
   const scope = data.scope === "preview" ? "preview" : "main";
   if (scope === "main") {
     ws.data.target = data.target;
+    ws.data.captureLines = clampCaptureLines(data.lines);
     engine.pushCapture(ws);
   } else {
     if (!ws.data.previewTargets) ws.data.previewTargets = new Set();

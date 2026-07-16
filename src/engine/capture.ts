@@ -4,6 +4,15 @@ import type { MawWS } from "../core/types";
 
 type SessionInfo = { name: string; windows: { index: number; name: string; active: boolean }[] };
 
+const DEFAULT_CAPTURE_LINES = 120;
+const MAX_CAPTURE_LINES = 300;
+
+export function clampCaptureLines(value: unknown, fallback = DEFAULT_CAPTURE_LINES): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(20, Math.min(MAX_CAPTURE_LINES, Math.floor(n)));
+}
+
 /** Push terminal capture to a subscribed WebSocket client. */
 export async function pushCapture(
   ws: MawWS,
@@ -11,7 +20,7 @@ export async function pushCapture(
 ) {
   if (!ws.data.target) return;
   try {
-    const content = await capture(ws.data.target, 80);
+    const content = await capture(ws.data.target, clampCaptureLines(ws.data.captureLines));
     const prev = lastContent.get(ws);
     if (content !== prev) {
       lastContent.set(ws, content);

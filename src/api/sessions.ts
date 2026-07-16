@@ -1,5 +1,6 @@
 import { Elysia, t } from "elysia";
 import { listSessions, capture, sendKeys, selectWindow } from "../core/transport/ssh";
+import { clampCaptureLines } from "../engine/capture";
 import { checkPaneIdle } from "../commands/shared/comm-send";
 import { findWindow } from "../core/runtime/find-window";
 import { getAggregatedSessions, findPeerForTarget, sendKeysToPeer, sendKeysToPeerDetailed } from "../core/transport/peers";
@@ -203,16 +204,18 @@ export function createSessionsApi(deps: SessionsApiDeps = {}) {
   api.get("/capture", async ({ query, set }) => {
     const target = query.target;
     if (!target) { set.status = 400; return { error: "target required" }; }
+    const lines = clampCaptureLines(query.lines);
     try {
       const sessions = await d.listSessions();
       const resolved = resolveCapture(target, sessions, d);
-      return { content: await d.capture(resolved) };
+      return { content: await d.capture(resolved, lines) };
     } catch (e: any) {
       return { content: "", error: e.message };
     }
   }, {
     query: t.Object({
       target: t.Optional(t.String()),
+      lines: t.Optional(t.String()),
     }),
   });
 
