@@ -2,7 +2,7 @@ import { capture, isAgentCommand } from "../core/transport/ssh";
 import { tmux } from "../core/transport/tmux";
 import type { MawWS } from "../core/types";
 
-type SessionInfo = { name: string; windows: { index: number; name: string; active: boolean }[] };
+type SessionInfo = { name: string; windows: { index: number; name: string; active: boolean; status?: string }[] };
 
 const DEFAULT_CAPTURE_LINES = 120;
 const MAX_CAPTURE_LINES = 300;
@@ -68,14 +68,24 @@ export async function broadcastSessions(
   clients: Set<MawWS>,
   cache: { sessions: SessionInfo[]; json: string },
   peerSessions: SessionInfo[] = [],
+  getStatus?: (target: string) => string | null,
 ): Promise<SessionInfo[]> {
   if (clients.size === 0) return cache.sessions;
   try {
     const local = await tmux.listAll();
     const all = peerSessions.length > 0 ? [...local, ...peerSessions] : local;
     cache.sessions = local;
-    cache.json = JSON.stringify(all);
-    const msg = JSON.stringify({ type: "sessions", sessions: all });
+    const sessionsWithStatus = getStatus
+      ? all.map(s => ({
+          ...s,
+          windows: s.windows.map(w => {
+            const status = getStatus(`${s.name}:${w.index}`);
+            return status ? { ...w, status } : w;
+          }),
+        }))
+      : all;
+    cache.json = JSON.stringify(sessionsWithStatus);
+    const msg = JSON.stringify({ type: "sessions", sessions: sessionsWithStatus });
     for (const ws of clients) ws.send(msg);
     return local;
   } catch {

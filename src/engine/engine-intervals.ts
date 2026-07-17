@@ -9,7 +9,7 @@ import type { TransportRouter } from "../core/transport/transport";
 import type { StatusDetector } from "./status";
 import { tmux } from "../core/transport/tmux";
 
-type SessionInfo = { name: string; windows: { index: number; name: string; active: boolean }[] };
+type SessionInfo = { name: string; windows: { index: number; name: string; active: boolean; status?: string }[] };
 
 export interface EngineIntervalState {
   clients: Set<MawWS>;
@@ -44,7 +44,12 @@ export function startIntervals(
   }, cfgInterval("capture"));
 
   state.sessionInterval = setInterval(async () => {
-    state.sessionCache.sessions = await broadcastSessions(state.clients, state.sessionCache, state.peerSessionsCache);
+    state.sessionCache.sessions = await broadcastSessions(
+      state.clients,
+      state.sessionCache,
+      state.peerSessionsCache,
+      (target) => state.status.getStatus(target),
+    );
   }, cfgInterval("sessions"));
 
   state.peerInterval = setInterval(async () => {
@@ -121,6 +126,13 @@ export async function sendInitialSessions(
   const all = state.peerSessionsCache.length > 0
     ? [...local, ...state.peerSessionsCache]
     : local;
-  ws.send(JSON.stringify({ type: "sessions", sessions: all }));
+  const sessionsWithStatus = all.map(s => ({
+    ...s,
+    windows: s.windows.map(w => {
+      const status = state.status.getStatus(`${s.name}:${w.index}`);
+      return status ? { ...w, status } : w;
+    }),
+  }));
+  ws.send(JSON.stringify({ type: "sessions", sessions: sessionsWithStatus }));
   sendBusyAgents(ws, local);
 }
