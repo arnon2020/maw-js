@@ -74,9 +74,9 @@ interface PtyHandlers {
 }
 
 function replayLinesFromControl(value: unknown): number {
-  if (value === undefined) return 2000;
+  if (value === undefined) return 400;
   const n = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(n)) return 2000;
+  if (!Number.isFinite(n)) return 400;
   return Math.max(0, Math.min(10_000, Math.floor(n)));
 }
 
