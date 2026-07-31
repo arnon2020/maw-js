@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { MawEngine } from "../engine";
 import type { WSData } from "./types";
-import { loadConfig } from "../config";
+import { loadConfig, cfgInterval } from "../config";
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { serveStatic } from "hono/bun";
@@ -13,7 +13,7 @@ import { setupTriggerListener } from "./runtime/trigger-listener";
 import { createTransportRouter } from "../transports";
 import { listSessions } from "./transport/ssh";
 import { Tmux } from "./transport/tmux";
-import { handlePtyMessage, handlePtyClose } from "./transport/pty";
+import { handlePtyMessage, handlePtyClose, sweepOrphanPtySessions } from "./transport/pty";
 import { setBunServer } from "../lib/elysia-auth";
 import { runServeLifecycleHooks } from "../plugin/lifecycle";
 import {
@@ -24,6 +24,7 @@ import {
   startEnginePluginHealthPolling,
 } from "./engine-plugin-registry";
 import { mawDataPath } from "./xdg";
+import { UserError } from "./util/user-error";
 
 // --- Version info (computed once at startup) ---
 
@@ -44,6 +45,27 @@ function getVersionString(): string {
 }
 
 export const VERSION = getVersionString();
+
+export function isAddressInUseError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: unknown; errno?: unknown; syscall?: unknown; message?: unknown };
+  return e.code === "EADDRINUSE"
+    || (e.syscall === "listen" && typeof e.message === "string" && /port .*in use|address.*in use|EADDRINUSE/i.test(e.message));
+}
+
+export function servePortInUseInstructions(port: number, hostname: string): string[] {
+  const bind = hostname === "0.0.0.0" ? `port ${port}` : `${hostname}:${port}`;
+  return [
+    `\x1b[31m✗\x1b[0m maw serve cannot start: ${bind} is already in use.`,
+    "  likely: another maw server, pm2 process, or dev server is already listening.",
+    "  check:  \x1b[36mmaw serve status\x1b[0m",
+    "  stop:   \x1b[36mmaw serve stop\x1b[0m",
+    `  find:   \x1b[36mlsof -nP -iTCP:${port} -sTCP:LISTEN\x1b[0m`,
+    "  pm2:    \x1b[36mpm2 status maw\x1b[0m",
+    "  force:  \x1b[36mmaw serve --force-takeover\x1b[0m  \x1b[90m(kills only the recorded maw PID)\x1b[0m",
+    `  alt:    \x1b[36mmaw serve ${port + 1}\x1b[0m`,
+  ];
+}
 
 // Bind heuristic lives in ./bind-host.ts so tests can import it without
 // pulling in server.ts's module-level auto-start side effects.
@@ -289,9 +311,33 @@ export async function startServer(port = +(process.env.MAW_PORT || loadConfig().
     console.warn(`[startup] peer dedup scan skipped: ${e?.message || e}`);
   }
 
-  const server = Bun.serve({ port, hostname, fetch: fetchHandler, websocket: wsHandler });
+  let server: ReturnType<typeof Bun.serve>;
+  try {
+    server = Bun.serve({ port, hostname, fetch: fetchHandler, websocket: wsHandler });
+  } catch (err) {
+    if (isAddressInUseError(err)) {
+      for (const line of servePortInUseInstructions(port, hostname)) console.error(line);
+      throw new UserError(`maw serve port ${port} is already in use`);
+    }
+    throw err;
+  }
   setBunServer(server);
   startEnginePluginHealthPolling();
+
+  // #P2 — periodic orphan-PTY sweep. The boot reaper above (#300) clears the
+  // server-restart class once at startup; this catches in-memory/tmux drift on
+  // a long-lived process. unref() so it never holds the event loop open.
+  const ptySweepTimer = setInterval(() => {
+    sweepOrphanPtySessions()
+      .then(({ killed, checked }) => {
+        if (killed.length > 0) {
+          console.log(`[pty-sweep] killed ${killed.length} orphan(s): ${killed.join(", ")} (checked ${checked})`);
+        }
+      })
+      .catch((err) => console.error("[pty-sweep] failed:", err));
+  }, cfgInterval("ptySweep"));
+  (ptySweepTimer as { unref?: () => void }).unref?.();
+
   const bindNote = reason ? ` (${reason})` : "";
   console.log(`maw ${VERSION} serve → ${HTTP_URL} (${WS_URL}) [${hostname}]${bindNote}`);
 

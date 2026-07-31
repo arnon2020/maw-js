@@ -1,4 +1,4 @@
-import { describe, test, expect, mock, beforeEach } from "bun:test";
+import { describe, test, expect, mock, beforeEach, afterEach } from "bun:test";
 import { Tmux } from "../../src/core/transport/tmux";
 
 // Capture all commands sent to ssh()
@@ -30,6 +30,7 @@ installDefaultSshMock();
 
 // Ensure no socket env var leaks into tests
 delete process.env.MAW_TMUX_SOCKET;
+const originalTerm = process.env.TERM;
 
 describe("Tmux", () => {
   let t: Tmux;
@@ -37,8 +38,14 @@ describe("Tmux", () => {
   beforeEach(() => {
     commands = [];
     sshResult = "";
+    process.env.TERM = "xterm";
     installDefaultSshMock();
     t = new Tmux();
+  });
+
+  afterEach(() => {
+    if (originalTerm === undefined) delete process.env.TERM;
+    else process.env.TERM = originalTerm;
   });
 
   // --- q() quoting (tested indirectly through commands) ---
@@ -62,6 +69,12 @@ describe("Tmux", () => {
     test("numbers are converted to strings", async () => {
       await t.tryRun("resize-pane", "-t", "s:0", "-x", 80, "-y", 24);
       expect(commands[0]).toBe("tmux resize-pane -t s:0 -x 80 -y 24");
+    });
+
+    test("injects TERM for tmux when running from non-tty automation", async () => {
+      delete process.env.TERM;
+      await t.tryRun("has-session", "-t", "oracles");
+      expect(commands[0]).toBe("TERM=xterm tmux has-session -t oracles");
     });
   });
 
@@ -265,6 +278,51 @@ describe("Tmux", () => {
     test("generates select-layout command", async () => {
       await t.selectLayout("oracles:page-1", "tiled");
       expect(commands[0]).toBe("tmux select-layout -t oracles:page-1 tiled");
+    });
+  });
+
+  describe("missing primitive wrappers (#1856)", () => {
+    test("generates read-only attach command", async () => {
+      await t.attachReadonly("oracles");
+      expect(commands[0]).toBe("tmux attach-session -r -t oracles");
+    });
+
+    test("switches clients read-only without toggling an already read-only client off", async () => {
+      sshResult = "0";
+      await t.switchClient("oracles-view", { readonly: true });
+      expect(commands).toEqual([
+        "tmux display-message -p '#{client_readonly}'",
+        "tmux switch-client -r -t oracles-view",
+      ]);
+
+      commands = [];
+      sshResult = "1";
+      await t.switchClient("oracles-view", { readonly: true });
+      expect(commands).toEqual([
+        "tmux display-message -p '#{client_readonly}'",
+        "tmux switch-client -t oracles-view",
+      ]);
+    });
+
+    test("generates pipe-pane output, input, close, and only-if-closed variants", async () => {
+      await t.pipePane("oracles:0.1", "cat > /tmp/out file", { onlyIfClosed: true });
+      await t.pipePane("oracles:0.1", "cat", { input: true, output: false });
+      await t.pipePane("oracles:0.1");
+
+      expect(commands).toEqual([
+        "tmux pipe-pane -O -o -t oracles:0.1 'cat > /tmp/out file'",
+        "tmux pipe-pane -I -t oracles:0.1 cat",
+        "tmux pipe-pane -O -t oracles:0.1",
+      ]);
+    });
+
+    test("generates synchronize-panes window option", async () => {
+      await t.synchronizePanes("oracles:0", true);
+      await t.synchronizePanes("oracles:0", false);
+      expect(commands).toEqual([
+        "tmux set-window-option -t oracles:0 synchronize-panes on",
+        "tmux set-window-option -t oracles:0 synchronize-panes off",
+      ]);
     });
   });
 
