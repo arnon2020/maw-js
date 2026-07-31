@@ -12,7 +12,7 @@ import type { MawWS } from "../types";
 // 2026-04-29 "mobile-width after cron-wake" regression that pinSessionWide
 // fixes). Rows do not bake, so a temporary row shrink is safe and is restored
 // to the pinned canvas when the last viewer detaches.
-const PINNED_COLS = 80;
+const PINNED_COLS = 100;
 const PINNED_ROWS = 50;
 
 type PtyProc = ReturnType<typeof Bun.spawn>;
